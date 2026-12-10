@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.hexvane"
-version = "1.2.0"
+version = "1.3.0"
 val javaVersion = 25
 
 repositories {
@@ -29,6 +29,18 @@ hytale {
     // Uncomment to develop against the pre-release version of the game.
     //
     // updateChannel = "pre-release"
+
+    // The 0.8 release ships no HytaleServer.aot(.config), and the hytale-mod plugin's runServer setup needs one in
+    // serverDir or the whole configuration fails. Keep the real server jar and give runServer a stub folder with an
+    // empty AOT config until the game ships one. (Same workaround as Aetherhaven and WorldGenV1Overhaul.)
+    val realServerDir = serverDir.get().asFile
+    if (listOf("HytaleServer.aot.config", "HytaleServer.aot").none { realServerDir.resolve(it).exists() }) {
+        serverJar = realServerDir.resolve("HytaleServer.jar")
+        val stub = layout.buildDirectory.dir("aot-stub").get().asFile
+        stub.mkdirs()
+        stub.resolve("HytaleServer.aot.config").takeIf { !it.exists() }?.writeText("")
+        serverDir = stub
+    }
 }
 
 java {
@@ -140,4 +152,12 @@ afterEvaluate {
         enableAssertions = runServer.enableAssertions
     }
     logger.lifecycle("Task 'runServerNoSync' registered (no post-exit asset sync).")
+}
+
+// CurseForge uploads: ./gradlew publishCurseForge. Settings are in gradle/curseforge.gradle.kts.
+apply(from = "gradle/curseforge.gradle.kts")
+
+// Deprecated and removed Hytale APIs fail the build instead of slipping through as a note.
+tasks.withType<JavaCompile>().configureEach {
+    options.compilerArgs.addAll(listOf("-Xlint:deprecation,removal", "-Werror"))
 }

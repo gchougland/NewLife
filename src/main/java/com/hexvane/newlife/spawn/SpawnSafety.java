@@ -11,9 +11,9 @@ import com.hypixel.hytale.server.core.universe.world.chunk.section.BlockSection;
 import com.hypixel.hytale.server.core.universe.world.chunk.section.FluidSection;
 import com.hypixel.hytale.server.core.universe.world.storage.ChunkStore;
 import com.hypixel.hytale.server.core.universe.world.worldgen.IWorldGen;
-import com.hypixel.hytale.server.worldgen.chunk.ChunkGenerator;
-import com.hypixel.hytale.server.worldgen.chunk.ZoneBiomeResult;
-import com.hypixel.hytale.server.worldgen.zone.Zone;
+import com.hypixel.hytale.builtin.worldgen.chunk.ChunkGenerator;
+import com.hypixel.hytale.builtin.worldgen.chunk.ZoneBiomeResult;
+import com.hypixel.hytale.builtin.worldgen.zone.Zone;
 import javax.annotation.Nonnull;
 import javax.annotation.Nullable;
 
@@ -167,7 +167,7 @@ public final class SpawnSafety {
     }
 
     /** Highest opaque block of a loaded column, or {@link HeightmapColumn#NO_HEIGHT} when it is empty or not loaded. */
-    private static int surfaceHeight(@Nonnull World world, int x, int z) {
+    static int surfaceHeight(@Nonnull World world, int x, int z) {
         HeightmapColumn heightmap = world.getChunkStore()
             .getChunkComponent(ChunkUtil.indexChunkFromBlock(x, z), HeightmapColumn.getComponentType());
         return heightmap == null ? HeightmapColumn.NO_HEIGHT : heightmap.getHeight(x, z);
@@ -175,9 +175,6 @@ public final class SpawnSafety {
 
     @Nullable
     private static BlockType readBlock(@Nonnull World world, int x, int y, int z) {
-        if (y < ChunkUtil.MIN_Y) {
-            return null;
-        }
         ChunkStore chunkStore = world.getChunkStore();
         Ref<ChunkStore> sectionRef = chunkStore.getChunkSectionReferenceAtBlock(x, y, z);
         if (sectionRef == null || !sectionRef.isValid()) {
@@ -202,9 +199,6 @@ public final class SpawnSafety {
     }
 
     private static boolean hasFluid(@Nonnull World world, int x, int y, int z) {
-        if (y < ChunkUtil.MIN_Y) {
-            return true;
-        }
         try {
             ChunkStore chunkStore = world.getChunkStore();
             if (chunkStore == null) {

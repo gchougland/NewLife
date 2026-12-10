@@ -7,14 +7,14 @@ import com.hypixel.hytale.math.vector.Transform;
 import com.hypixel.hytale.server.core.universe.world.World;
 import com.hypixel.hytale.server.core.universe.world.storage.GetChunkFlags;
 import com.hypixel.hytale.server.core.universe.world.worldgen.IWorldGen;
-import com.hypixel.hytale.server.worldgen.cave.Cave;
-import com.hypixel.hytale.server.worldgen.cave.CaveGenerator;
-import com.hypixel.hytale.server.worldgen.cave.CaveType;
-import com.hypixel.hytale.server.worldgen.cave.element.CaveNode;
-import com.hypixel.hytale.server.worldgen.cave.element.CavePrefab;
-import com.hypixel.hytale.server.worldgen.chunk.ChunkGenerator;
-import com.hypixel.hytale.server.worldgen.chunk.ZoneBiomeResult;
-import com.hypixel.hytale.server.worldgen.zone.Zone;
+import com.hypixel.hytale.builtin.worldgen.cave.Cave;
+import com.hypixel.hytale.builtin.worldgen.cave.CaveGenerator;
+import com.hypixel.hytale.builtin.worldgen.cave.CaveType;
+import com.hypixel.hytale.builtin.worldgen.cave.element.CaveNode;
+import com.hypixel.hytale.builtin.worldgen.cave.element.CavePrefab;
+import com.hypixel.hytale.builtin.worldgen.chunk.ChunkGenerator;
+import com.hypixel.hytale.builtin.worldgen.chunk.ZoneBiomeResult;
+import com.hypixel.hytale.builtin.worldgen.zone.Zone;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -65,27 +65,32 @@ public final class SpawnSearchService {
         if (!(worldGen instanceof ChunkGenerator generator)) {
             return null;
         }
-        ChunkGenerator.getResource().init(generator);
-        int tries = switch (request.mode) {
-            case UNDERGROUND, ISLAND -> 16;
-            case DUNGEON -> 3;
-            default -> 8;
-        };
-        for (int i = 0; i < tries; i++) {
-            Candidate candidate = findCandidate(world, request);
-            if (candidate == null) {
-                continue;
-            }
-            try {
-                Transform transform = validateCandidate(world, candidate).join();
-                if (transform != null) {
-                    return transform;
+        var resource = ChunkGenerator.getResource();
+        ChunkGenerator previous = resource.bind(generator);
+        try {
+            int tries = switch (request.mode) {
+                case UNDERGROUND, ISLAND -> 16;
+                case DUNGEON -> 3;
+                default -> 8;
+            };
+            for (int i = 0; i < tries; i++) {
+                Candidate candidate = findCandidate(world, request);
+                if (candidate == null) {
+                    continue;
                 }
-            } catch (RuntimeException e) {
-                LOGGER.atFine().log("Spawn validate failed: %s", e.getMessage());
+                try {
+                    Transform transform = validateCandidate(world, candidate).join();
+                    if (transform != null) {
+                        return transform;
+                    }
+                } catch (RuntimeException e) {
+                    LOGGER.atFine().log("Spawn validate failed: %s", e.getMessage());
+                }
             }
+            return null;
+        } finally {
+            resource.bind(previous);
         }
-        return null;
     }
 
     @Nullable
@@ -585,15 +590,38 @@ public final class SpawnSearchService {
                 int x = candidate.x + dx;
                 int z = candidate.z + dz;
                 long index = ChunkUtil.indexChunkFromBlock(x, z);
-                checks.add(world.getChunkStore().getChunkReferenceAsync(index, GetChunkFlags.SET_TICKING).thenApplyAsync(chunkRef -> {
+                checks.add(world.getChunkStore().getChunkReferenceAsync(index, GetChunkFlags.SET_TICKING).thenComposeAsync(chunkRef -> {
                     if (chunkRef == null || !chunkRef.isValid()) {
-                        return null;
+                        return CompletableFuture.<Transform>completedFuture(null);
                     }
-                    return standTransform(world, x, z, candidate);
+                    // Since 0.8 a column's sections load on their own: load the ones the stand scan reads.
+                    int surfaceY = SpawnSafety.surfaceHeight(world, x, z);
+                    if (surfaceY < 1) {
+                        return CompletableFuture.<Transform>completedFuture(null);
+                    }
+                    int lowY = Math.min(surfaceY, candidate.y) - 16;
+                    int highY = Math.max(surfaceY, candidate.y) + 16;
+                    if (candidate.underground && !candidate.stayNearY) {
+                        lowY = 0;
+                    }
+                    return loadSections(world, x, z, Math.max(0, lowY), highY)
+                        .thenApplyAsync(ignored -> standTransform(world, x, z, candidate), world);
                 }, world));
             }
         }
         return firstNonNull(checks);
+    }
+
+    /** Loads the sections of one column from lowY to highY (block heights; lowY is at least 0). */
+    @Nonnull
+    private static CompletableFuture<Void> loadSections(@Nonnull World world, int x, int z, int lowY, int highY) {
+        int chunkX = ChunkUtil.chunkCoordinate(x);
+        int chunkZ = ChunkUtil.chunkCoordinate(z);
+        List<CompletableFuture<?>> sections = new ArrayList<>();
+        for (int chunkY = ChunkUtil.chunkCoordinate(lowY); chunkY <= ChunkUtil.chunkCoordinate(highY); chunkY++) {
+            sections.add(world.getChunkStore().getChunkSectionReferenceAsync(chunkX, chunkY, chunkZ, GetChunkFlags.SET_TICKING));
+        }
+        return CompletableFuture.allOf(sections.toArray(CompletableFuture[]::new));
     }
 
     @Nullable
